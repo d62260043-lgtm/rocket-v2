@@ -33,27 +33,29 @@ class RocketAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun captureBitmap(callback: (Bitmap?) -> Unit) {
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            mainExecutor,
-            object : AccessibilityService.TakeScreenshotCallback {
-                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                    var bitmap: Bitmap? = null
-                    try {
-                        bitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                            ?.copy(Bitmap.Config.ARGB_8888, false)
-                    } catch (_: Throwable) {
-                        bitmap = null
-                    } finally {
-                        result.hardwareBuffer.close()
-                    }
-                    callback(bitmap)
-                }
-                override fun onFailure(errorCode: Int) { callback(null) }
-            }
-        )
+    fun captureToBase64(callback: (String?, Int, Int) -> Unit) {
+    captureBitmap { bitmap ->
+        if (bitmap == null) { callback(null, 0, 0); return@captureBitmap }
+        try {
+            val maxSize = 1024f
+            val ratio = bitmap.width.coerceAtLeast(bitmap.height) / maxSize
+            val newWidth = (bitmap.width / ratio).toInt().coerceAtLeast(1)
+            val newHeight = (bitmap.height / ratio).toInt().coerceAtLeast(1)
+            val scaledBitmap = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
+
+            val out = ByteArrayOutputStream()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 50, out)
+            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            callback(b64, newWidth, newHeight)
+
+            if (scaledBitmap != bitmap) scaledBitmap.recycle()
+        } catch (t: Throwable) {
+            callback(null, 0, 0)
+        } finally {
+            bitmap.recycle()
+        }
     }
+}
 
     // ФУНКЦИЯ СЖАТИЯ СКРИНШОТА
     fun captureToBase64(callback: (String?) -> Unit) {
