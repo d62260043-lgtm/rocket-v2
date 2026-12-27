@@ -3,9 +3,6 @@ package com.rocket.controller
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -30,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,7 +45,7 @@ class MainActivity : ComponentActivity() {
     private val API_KEY = "ar-UvJujXawcMgZKFvniORK7limUqjW6UwGTSD6MpHt"
     private val API_URL = "https://api.altrouter.ai/v1/chat/completions"
     private val MODEL = "gemini-3.1-pro"
-    
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -58,9 +56,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = Color(0xFF0A0A0A), // Глубокий черный
-                    surface = Color(0xFF1C1C1E),   // Темно-серый для элементов
-                    primary = Color(0xFF007AFF)    // Яркий синий (как в iOS/DSH)
+                    background = Color(0xFF0A0A0A),
+                    surface = Color(0xFF1C1C1E),
+                    primary = Color(0xFF007AFF)
                 )
             ) {
                 RocketUI()
@@ -85,13 +83,12 @@ class MainActivity : ComponentActivity() {
         }
 
         Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0A))) {
-            
+
             // ШАПКА
             Row(
-                verticalAlignment = Alignment.CenterVertically, 
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(16.dp)
             ) {
-                // Аватарка (Ракета)
                 Box(
                     modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF2C2C2E)),
                     contentAlignment = Alignment.Center
@@ -169,8 +166,8 @@ class MainActivity : ComponentActivity() {
             Surface(
                 color = if (msg.isUser) Color(0xFF007AFF) else Color(0xFF1C1C1E),
                 shape = RoundedCornerShape(
-                    topStart = 16.dp, topEnd = 16.dp, 
-                    bottomStart = if (msg.isUser) 16.dp else 4.dp, 
+                    topStart = 16.dp, topEnd = 16.dp,
+                    bottomStart = if (msg.isUser) 16.dp else 4.dp,
                     bottomEnd = if (msg.isUser) 4.dp else 16.dp
                 )
             ) {
@@ -184,21 +181,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-       private fun sendCommand(cmd: String, messages: MutableList<ChatMessage>, setLoading: (Boolean) -> Unit) {
+    private fun sendCommand(cmd: String, messages: MutableList<ChatMessage>, setLoading: (Boolean) -> Unit) {
         messages.add(ChatMessage(cmd, true))
-        
+
         val lowerCmd = cmd.lowercase().trim()
-        
+
         // 1. ЛОКАЛЬНЫЙ ЗАПУСК ПРИЛОЖЕНИЙ
-        val isAppLaunch = lowerCmd.startsWith("открой ") || 
-                          lowerCmd.startsWith("запусти ") || 
-                          (!lowerCmd.contains(" ") && lowerCmd.length > 2)
+        val isAppLaunch = lowerCmd.startsWith("открой ") ||
+                lowerCmd.startsWith("запусти ") ||
+                (!lowerCmd.contains(" ") && lowerCmd.length > 2)
 
         if (isAppLaunch) {
             val appName = cmd.replace("открой", "", ignoreCase = true)
-                               .replace("запусти", "", ignoreCase = true)
-                               .trim()
-                               
+                .replace("запусти", "", ignoreCase = true)
+                .trim()
+
             if (launchAppByName(appName)) {
                 messages.add(ChatMessage("✅ Открываю '$appName'", false))
             } else {
@@ -213,31 +210,28 @@ class MainActivity : ComponentActivity() {
             messages.add(ChatMessage("⚠️ Служба «Доступ» выключена. Включи ROCKET в настройках.", false))
             return
         }
-        
+
         setLoading(true)
-        service.captureToBase64 { base64 ->
+        service.captureToBase64 { base64, w, h ->
             if (base64 == null) {
                 messages.add(ChatMessage("❌ Ошибка скриншота.", false))
                 setLoading(false)
                 return@captureToBase64
             }
-            askAI(cmd, base64, messages, setLoading)
+            askAI(cmd, base64, w, h, messages, setLoading)
         }
     }
 
-      // НОВЫЙ ПОИСК: по пакету и по частичному совпадению
     private fun launchAppByName(name: String): Boolean {
         val pm = packageManager
         val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
         var targetPackage = ""
         val searchName = name.lowercase().trim()
 
-        // Проходимся по всем приложениям
         for (app in apps) {
             val label = pm.getApplicationLabel(app).toString().lowercase()
             val packageName = app.packageName.lowercase()
 
-            // Ищем совпадение по названию ИЛИ по имени пакета (например, youtube)
             if (label.contains(searchName) || packageName.contains(searchName)) {
                 if (pm.getLaunchIntentForPackage(app.packageName) != null) {
                     targetPackage = app.packageName
@@ -246,7 +240,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Если по точному имени не нашли, ищем "умнее" (например, "ютуб" -> "youtube")
         if (targetPackage.isEmpty()) {
             val synonyms = mapOf(
                 "ютуб" to "youtube",
@@ -257,7 +250,7 @@ class MainActivity : ComponentActivity() {
                 "камера" to "camera"
             )
             val engName = synonyms[searchName] ?: searchName
-            
+
             for (app in apps) {
                 val label = pm.getApplicationLabel(app).toString().lowercase()
                 val packageName = app.packageName.lowercase()
@@ -279,12 +272,10 @@ class MainActivity : ComponentActivity() {
         }
         return false
     }
-    private fun askAI(prompt: String, base64Image: String, messages: MutableList<ChatMessage>, setLoading: (Boolean) -> Unit) {
-        val bytes = android.util.Base64.decode(base64Image, android.util.Base64.DEFAULT)
-        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        val realWidth = options.outWidth
-        val realHeight = options.outHeight
+
+    private fun askAI(prompt: String, base64Image: String, imgW: Int, imgH: Int, messages: MutableList<ChatMessage>, setLoading: (Boolean) -> Unit) {
+        val realWidth = imgW
+        val realHeight = imgH
 
         val systemPrompt = """
             Ты — ROCKET. Отвечай ТОЛЬКО JSON.
@@ -305,7 +296,10 @@ class MainActivity : ComponentActivity() {
                     put("role", "user")
                     put("content", JSONArray().apply {
                         put(JSONObject().apply { put("type", "text"); put("text", prompt) })
-                        put(JSONObject().apply { put("type", "image_url"); put("image_url", JSONObject().apply { put("url", "data:image/jpeg;base64,$base64Image") }) })
+                        put(JSONObject().apply {
+                            put("type", "image_url")
+                            put("image_url", JSONObject().apply { put("url", "data:image/jpeg;base64,$base64Image") })
+                        })
                     })
                 })
             })
@@ -314,7 +308,7 @@ class MainActivity : ComponentActivity() {
         val body = json.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url(API_URL).addHeader("Authorization", "Bearer $API_KEY").post(body).build()
 
-        kotlinx.coroutines.MainScope().launch(Dispatchers.IO) {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val response = client.newCall(request).execute()
                 val resBody = response.body?.string() ?: ""
